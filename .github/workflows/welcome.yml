@@ -1,0 +1,52 @@
+name: Welcome
+
+# Runs once, on the first commit of a fresh copy made with "Use this template".
+# If there is no profile yet, it opens a "Start here" issue with direct links to the setup form.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  issues: write
+
+jobs:
+  welcome:
+    # Not in the template itself, and only while setup hasn't been done.
+    if: ${{ !github.event.repository.is_template && github.run_number == 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Open the "Start here" issue
+        if: ${{ hashFiles('config/profile.json') == '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          URL: ${{ github.server_url }}/${{ github.repository }}
+          IS_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          warn=""
+          if [ "$IS_PRIVATE" != "true" ]; then
+            warn="> [!WARNING]
+          > **This copy is PUBLIC.** Make it private before anything else: $URL/settings (Danger Zone -> Change visibility -> Make private).
+          "
+          fi
+          body="$warn
+          Welcome! Your copy is ready. Four questions and three settings, about 15 minutes.
+
+          **Before you start:** make a brand-new Gmail account just for this (never your personal email): https://accounts.google.com/signup
+          Then turn on 2-Step Verification for it: https://myaccount.google.com/signinoptions/twosv
+
+          - [ ] **Answer the setup questions**: $URL/actions/workflows/setup.yml
+            Press **Run workflow** (right side), fill in the four boxes, tick the last one, press the green **Run workflow**.
+          - [ ] **Let the weekly run save its log**: $URL/settings/actions
+            Workflow permissions -> **Read and write permissions** -> Save.
+          - [ ] **Add the Gmail app password**: $URL/settings/secrets/actions
+            Make it at https://myaccount.google.com/apppasswords (signed in to the NEW account). Secrets tab -> New repository secret -> name \`GMAIL_APP_PASSWORD\`.
+            Then Variables tab -> New repository variable -> \`READ_INBOX\` = \`true\`.
+          - [ ] **Test**: $URL/actions/workflows/weekly.yml -> Run workflow -> mode \`test-email\`. Then mode \`run\` to draft your first letters.
+          - [ ] **Turn on sending** when the drafts look right: $URL/settings/variables/actions -> New repository variable -> \`SENDING_ENABLED\` = \`true\`.
+
+          Never paste a password into an issue, a file or a chat. It goes only into the Secrets tab.
+          Full guide: see README.md in this repo."
+          gh issue create --repo "$REPO" --title "Start here: set up your data broker removal" --body "$body"

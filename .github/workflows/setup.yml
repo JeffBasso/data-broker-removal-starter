@@ -1,0 +1,90 @@
+name: Set up my profile
+
+# Step 1 after "Use this template". Fill in the form (Actions -> "Set up my profile" -> Run workflow) and this
+# writes config/profile.json in YOUR copy and commits it. Run it again any time to fix a typo.
+# Nothing is sent to anyone: sending stays off until you set the SENDING_ENABLED variable yourself.
+on:
+  workflow_dispatch:
+    inputs:
+      full_name:
+        description: 'Your full legal name (first and last)'
+        required: true
+        type: string
+      new_gmail:
+        description: 'The NEW Gmail address you made only for this (never your personal email)'
+        required: true
+        type: string
+      state:
+        description: 'Your US state, e.g. Ohio (or your country if outside the US)'
+        required: true
+        type: string
+      city:
+        description: 'Your city (optional; no street address)'
+        required: false
+        type: string
+        default: ''
+      confirm:
+        description: 'This copy is PRIVATE and the Gmail account is brand new, used only for this'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Safety checks
+        env:
+          IS_PRIVATE: ${{ github.event.repository.private }}
+          IS_TEMPLATE: ${{ github.event.repository.is_template }}
+          CONFIRMED: ${{ inputs.confirm }}
+          SETTINGS: ${{ github.server_url }}/${{ github.repository }}/settings
+        run: |
+          if [ "$IS_TEMPLATE" = "true" ]; then
+            echo "::error::This is the template itself. Press 'Use this template' to make your own private copy, and run setup there."; exit 1
+          fi
+          if [ "$IS_PRIVATE" != "true" ]; then
+            echo "::error::This repo is PUBLIC. Your name would be visible to everyone. Make it private first: $SETTINGS (Danger Zone -> Change visibility -> Make private), then run setup again."; exit 1
+          fi
+          if [ "$CONFIRMED" != "true" ]; then
+            echo "::error::Tick the last box to confirm the repo is private and the Gmail account is brand new."; exit 1
+          fi
+      - uses: actions/checkout@v4
+      - name: Write config/profile.json
+        env:
+          SETUP_NAME: ${{ inputs.full_name }}
+          SETUP_EMAIL: ${{ inputs.new_gmail }}
+          SETUP_LOCATION: ${{ inputs.state }}
+          SETUP_CITY: ${{ inputs.city }}
+        run: python3 -I scripts/setup_profile.py
+      - name: Commit it
+        run: |
+          git config user.name "setup-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add config/profile.json
+          if git diff --cached --quiet; then echo "Profile unchanged."; exit 0; fi
+          git commit -m "Set up profile"
+          git push
+      - name: Next steps
+        env:
+          REPO: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<NEXT
+          ## Profile saved. Three steps left, each link opens the right page
+
+          1. **Let the weekly run save its log**: $REPO/settings/actions
+             Workflow permissions -> **Read and write permissions** -> Save.
+          2. **Add the Gmail app password**: $REPO/settings/secrets/actions
+             Secrets tab -> New repository secret -> Name \`GMAIL_APP_PASSWORD\` -> paste the 16-character app password
+             (make one at https://myaccount.google.com/apppasswords while signed in to the NEW Gmail account).
+             Then the Variables tab -> New repository variable -> \`READ_INBOX\` = \`true\`.
+          3. **Test it**: $REPO/actions/workflows/weekly.yml
+             Run workflow -> mode \`test-email\` -> Run workflow. Then run it again with mode \`run\` to draft your first
+             letters (nothing is sent). Read a few in \`records/outbox/\`.
+
+          Sending stays OFF until you add the variable \`SENDING_ENABLED\` = \`true\` yourself.
+          NEXT

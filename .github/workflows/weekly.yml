@@ -1,0 +1,92 @@
+name: Weekly broker run
+
+# Lives in your PRIVATE copy of the starter (profile + records). Runs a pinned version of the tool repo.
+# Tuesdays 15:00 UTC (GitHub cron is UTC only). Change the cron line to pick another time.
+on:
+  schedule:
+    - cron: '0 15 * * 2'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'run = the weekly routine; test-email = send one email from the Gmail box to itself'
+        type: choice
+        options: [run, test-email]
+        default: run
+
+permissions:
+  contents: write
+
+concurrency:
+  group: broker-run   # never two runs at once: they would both write records/
+  cancel-in-progress: false
+
+env:
+  # The tool version this repo runs. Change it only on purpose, after reviewing the tool's changes.
+  TOOL_REPO: jeffbasso/data-broker-removal   # the shared tool repo (you don't need your own copy)
+  TOOL_REF: d52fe655bbc7e8b92e4e0858f41d6d268dfbb466   # the tool commit you run; update only after reading what changed
+  CONFIG_DIR: ${{ github.workspace }}/config
+  FDB_HOME: ${{ github.workspace }}/records
+  FDB_SMTP_PASS: ${{ secrets.GMAIL_APP_PASSWORD }}
+
+jobs:
+  weekly:
+    if: github.event_name == 'schedule' || inputs.mode == 'run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Sending happens only when the repository VARIABLE SENDING_ENABLED is exactly "true".
+      SENDING_ENABLED: ${{ vars.SENDING_ENABLED }}
+      READ_INBOX: ${{ vars.READ_INBOX }}
+      LETTERS_PER_WEEK: ${{ vars.LETTERS_PER_WEEK || '20' }}
+      # Gmail: read replies everywhere (archived mail and Spam too), so the inbox cleaner can archive and trash freely.
+      FDB_IMAP_FOLDERS: '[Gmail]/All Mail,[Gmail]/Spam'
+      INBOX_CLEAN: ${{ vars.INBOX_CLEAN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check setup is done
+        id: ready
+        run: |
+          if [ -f config/profile.json ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "ok=false" >> "$GITHUB_OUTPUT"
+          echo "Not set up yet: run 'Set up my profile' first. Nothing was done." | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v4
+        if: steps.ready.outputs.ok == 'true'
+        with:
+          repository: ${{ env.TOOL_REPO }}
+          ref: ${{ env.TOOL_REF }}
+          path: .tool
+          # Needed only while the tool repo is private: a fine-grained token with read-only Contents on it.
+          token: ${{ secrets.TOOL_REPO_TOKEN || github.token }}
+      - name: Run the weekly routine
+        if: steps.ready.outputs.ok == 'true'
+        run: |
+          mkdir -p "$FDB_HOME" && chmod 700 "$FDB_HOME"
+          flags=""
+          if [ "$READ_INBOX" = "true" ] && [ -n "$FDB_SMTP_PASS" ]; then flags="$flags --inbox"; fi
+          if [ "$SENDING_ENABLED" = "true" ] && [ -n "$FDB_SMTP_PASS" ]; then flags="$flags --send"; fi
+          export FDB_SMTP_USER="$(python3 -c 'import json,os;print(json.load(open(os.environ["CONFIG_DIR"]+"/profile.json"))["email"])')"
+          python3 -I .tool/scripts/weekly.py --limit "$LETTERS_PER_WEEK" $flags
+          cat "$FDB_HOME/WEEKLY_SUMMARY.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Commit the request log
+        if: always() && steps.ready.outputs.ok == 'true'
+        run: |
+          git config user.name "broker-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add records
+          if git diff --cached --quiet; then echo "No changes."; exit 0; fi
+          git commit -m "Weekly run $(date -u +%F)"
+          git push
+
+  test-email:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'test-email'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.TOOL_REPO }}
+          ref: ${{ env.TOOL_REF }}
+          path: .tool
+          token: ${{ secrets.TOOL_REPO_TOKEN || github.token }}
+      - run: python3 -I .tool/scripts/mail_test.py
