@@ -1,0 +1,10 @@
+{
+  "_comment": "Copy to config/profile.json in your private config repo and fill in. 'place' must be one of the tool's places (see the tool repo's vendor/f-ck_data_brokers/src/fuck_data_brokers/laws.py PLACES), e.g. california, texas, us_other. Keep it minimal: no street address, birthday, phone or ID. known_emails: optional, comma-separated addresses brokers already have on you; when set, letters ask brokers to search those and treat the Gmail box as reply-only.",
+  "name": "Your Full Legal Name",
+  "email": "your-new-optout-box@gmail.com",
+  "known_emails": "",
+  "city": "",
+  "region": "Your State",
+  "country": "United States",
+  "place": "us_other"
+}
